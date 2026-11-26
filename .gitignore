@@ -1,0 +1,7 @@
+node_modules
+package-lock.json
+.htaccess
+.env
+.DS_STORE
+src/avatars
+/src/thumbnails

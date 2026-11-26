@@ -1,0 +1,41 @@
+<ad-title>Beranda</ad-title>
+
+<style>
+    @import url("/member.css");
+</style>
+
+<section>
+    <div class="header">
+        <div class="title">Beranda</div>
+    </div>
+    
+    <div class="heading" id="Grid_Heading">
+        <div class="navigation">
+            <div class="links">
+                <a class="active">Beranda</a>
+                <a ad-goto="/history">Riwayat</a>
+            </div>
+            <br/>
+            <button id="Button_Account" class="hidden">
+                <img id="Image_Avatar"/>
+                <span><#? activeuser.member.nama_user ?#></span>
+            </button>
+            <button id="Button_SignIn" ad-goto="/signin">
+                <span>Masuk</span>
+            </button>
+        </div>
+        <br/>
+        <h3>Selamat Datang di<br/>DW Car Rental</h3>
+    </div>
+    <div class="content" id="Content_Main">
+    </div>
+</section>
+
+<script>
+    Content_Main.parentNode.onscroll = function() {
+        if (this.scrollTop > 250)
+            Grid_Heading.classList.add("scroll");
+        else
+            Grid_Heading.classList.remove("scroll");
+    }
+</script>
