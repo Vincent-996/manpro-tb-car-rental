@@ -5,6 +5,9 @@ const Authentication = require("./modules/authentication");
 const Functions = require("./functions");
 const Formatter = require("./formatter");
 const FileIO = require("fs");
+const Cabang = require("./modules/cabang");
+const Mobil = require("./modules/mobil");
+const JenisMobil = require("./modules/jenismobil");
 const User = require("./modules/user");
 
 /**
@@ -361,6 +364,270 @@ function Route(Server) {
             }
         });
 
+        // Rute untuk melihat gambar thumbnail mobil/cabang
+        Server.get("/api/thumbnail/:kind/:id", async function (req, res) {
+            if (!req.params.id)
+                return res.status(400).send();
+
+            res.header("Content-Type", "image/webp");
+            const thumbnailPath = "./src/thumbnails/" + req.params.kind + "/" + req.params.id;
+
+            // Cek apakah file thumbnail ada, jika tidak berikan gambar kosong (blank)
+            if (FileIO.existsSync(thumbnailPath))
+                res.sendFile(thumbnailPath, { root: "./" });
+            else
+                res.sendFile("./src/blank.png", { root: "./" });
+
+
+        });
+        Server.post("/api/thumbnail/:kind/:id", async function (req, res) {
+            const id = req.params.id;
+            const kind = req.params.kind;
+
+            let entity;
+
+            if (kind == "branch")
+                entity = await Cabang.GetById(id);
+            else if (kind == "car")
+                entity = await Mobil.GetById(id);
+            else
+                return res.status(404).send("Jenis thumbnail tidak ditemukan.");
+
+            if (!id || !entity)
+                return res.status(404).send("Tujuan thumbnail tidak ditemukan.");
+
+            const buffer = req.files.file.data; // Ambil data file yang diupload
+
+            // Batasi ukuran file foto maksimal 3 Megabyte
+            if (buffer.length > 3000000)
+                return res.status(400).send("Ukuran foto tidak boleh lebih besar dari 3 MB.");
+
+            // Panggil fungsi Save di module akun untuk menyimpan dan memotong (crop) foto
+            let success = false;
+            if (kind == "branch")
+                success = await Cabang.Thumbnails.Save(id, buffer);
+            else if (kind == "car")
+                success = await Mobil.Thumbnails.Save(id, buffer);
+
+            if (success)
+                res.send();
+            else
+                res.status(500).send();
+        });
+
+
+        // 2. Cabang
+        // 2.1. Method untuk mendapatkan daftar cabang
+        Server.get("/api/branch", async function (req, res) {
+            const keyword = req.query.search;
+
+            const branches = await Cabang.GetByKeyword(keyword, req.query.summary == "1");
+            res.send(branches);
+        });
+
+        // 2.2. Method untuk menambah cabang baru
+        Server.post("/api/branch", async function (req, res) {
+            const { nama_cabang, alamat_cabang } = req.body;
+
+            if (!nama_cabang || !alamat_cabang) {
+                return res.status(400).send("Data cabang tidak lengkap.");
+            }
+
+            const isSuccess = await Cabang.Add(nama_cabang, alamat_cabang);
+            if (isSuccess)
+                res.send();
+            else
+                res.status(500).send();
+        });
+
+        // 2.3. Method untuk mengupdate cabang
+        Server.put("/api/branch", async function (req, res) {
+            const { id_cabang, nama_cabang, alamat_cabang } = req.body;
+
+            if (!id_cabang)
+                return res.status(400).send("ID Cabang wajib diisi.");
+
+            const isSuccess = await Cabang.Update(id_cabang, nama_cabang, alamat_cabang);
+            if (isSuccess)
+                res.send();
+            else
+                res.status(500).send();
+        });
+
+        // 2.4. Method untuk menghapus cabang
+        Server.delete("/api/branch", async function (req, res) {
+            const id_cabang_lama = req.body.id_cabang_lama;
+            const id_cabang_baru = req.body.id_cabang_baru;
+
+            if (!id_cabang_lama)
+                return res.status(400).send("ID Cabang lama wajib diisi.");
+
+            // Cek apakah cabang mobil lama sudah dapat dihapus melalui banyaknya mobil
+            const cabang = await Cabang.GetById(id_cabang_lama, true);
+            if (!cabang)
+                return res.status(404).send("Cabang tidak ditemukan");
+            // jika tidak nol, artinya wajib mencantumkan id cabang baru
+            if ((cabang.banyak_mobil > 0 || cabang.banyak_pegawai > 0) && !id_cabang_baru)
+                return res.status(400).send("ID Cabang baru wajib diisi karena masih terdapat mobil atau pegawai pada cabang saat ini.");
+
+            // Pindahkan dulu semua mobil dengan cabang mobil lama ke cabang mobil baru
+            const success1 = await Mobil.MoveToBranch(id_cabang_lama, id_cabang_baru);
+            if (success1 == false)
+                return res.status(500).send("Gagal saat memindahkan mobil dari cabang lama ke cabang baru.");
+
+            const success2 = await User.MoveToBranch(id_cabang_lama, id_cabang_baru);
+            if (success2 == false)
+                return res.status(500).send("Gagal saat memindahkan pegawai dari cabang lama ke cabang baru.");
+
+            const success3 = await Cabang.Delete(id_cabang_lama);
+
+            if (success3)
+                res.send();
+            else
+                res.status(500).send();
+        });
+
+
+        // 3. Mobil
+        // Logikanya persis sama seperti Pegawai dan Cabang (CRUD: Create, Read, Update, Delete)
+        // 3.1 Method untuk mendapatkan daftar mobil
+        Server.get("/api/car", async function (req, res) {
+            const keyword = req.query.search;
+
+            const filters = {
+                type: req.query.type,
+                available: req.query.available,
+                branch: req.query.branch
+            };
+
+            const sort = {
+                by: req.query.sort_by,
+                order: req.query.sort_order
+            };
+
+            const cars = await Mobil.GetByKeyword(keyword, filters, sort);
+            res.send(cars);
+        });
+
+        // 3.2 Method untuk menambahkan mobil baru
+        Server.post("/api/car", async function (req, res) {
+            const {
+                plat_nomor, id_jenis_mobil, nama_mobil, biaya_sewa_harian,
+                biaya_denda_harian, id_cabang
+            } = req.body;
+
+            if (!plat_nomor || !id_jenis_mobil || !nama_mobil || !biaya_sewa_harian || !biaya_denda_harian || !id_cabang) {
+                return res.status(400).send("Data mobil tidak lengkap.");
+            }
+
+            const success = await Mobil.Add(
+                plat_nomor,
+                id_jenis_mobil,
+                nama_mobil,
+                biaya_sewa_harian,
+                biaya_denda_harian,
+                id_cabang
+            );
+
+            if (success) {
+                res.send();
+            } else {
+                res.status(500).send();
+            }
+        })
+
+        // 3.3 Method untuk mengupdate data mobil
+        Server.put("/api/car", async function (req, res) {
+            const {
+                plat_nomor, plat_nomor_baru, id_jenis_mobil, nama_mobil, biaya_sewa_harian,
+                biaya_denda_harian, id_cabang
+            } = req.body;
+
+            if (!plat_nomor)
+                return res.status(400).send("Plat nomor wajib diisi untuk update.");
+
+            const success =
+                await Mobil.Update(
+                    plat_nomor, plat_nomor_baru,
+                    id_jenis_mobil, nama_mobil, biaya_sewa_harian,
+                    biaya_denda_harian, id_cabang
+                );
+
+            if (success)
+                res.send();
+            else
+                res.status(500).send();
+        });
+
+        // 4. Jenis Mobil
+        // 4.1.
+        Server.get("/api/car/type", async function (req, res) {
+            const cars = await JenisMobil.Get(req.query.summary == "1");
+            res.send(cars);
+        })
+        // 4.2.
+        Server.post("/api/car/type", async function (req, res) {
+            const nama_jenis_mobil = req.body.nama_jenis_mobil;
+            const kapasitas_penumpang = req.body.kapasitas_penumpang;
+
+            if (!nama_jenis_mobil || !kapasitas_penumpang) {
+                return res.status(400).send("Nama jenis mobil dan kapasitas penumpang wajib diisi.");
+            }
+
+            const success = await JenisMobil.Add(nama_jenis_mobil, kapasitas_penumpang);
+
+            if (success) {
+                res.send();
+            } else {
+                res.status(500).send();
+            }
+        })
+        // 4.3.
+        Server.put("/api/car/type", async function (req, res) {
+            const id_jenis_mobil = req.body.id_jenis_mobil;
+            const nama_jenis_mobil = req.body.nama_jenis_mobil;
+            const kapasitas_penumpang = req.body.kapasitas_penumpang;
+
+            if (!id_jenis_mobil) {
+                return res.status(400).send("ID jenis mobil wajib diisi untuk update.");
+            }
+
+            const success = await JenisMobil.Update(id_jenis_mobil, nama_jenis_mobil, kapasitas_penumpang);
+
+            if (success) {
+                res.send();
+            } else {
+                res.status(500).send();
+            }
+        });
+        // 4.4.
+        Server.delete("/api/car/type", async function (req, res) {
+            const id_jenis_mobil_lama = req.body.id_jenis_mobil_lama;
+            const id_jenis_mobil_baru = req.body.id_jenis_mobil_baru;
+
+            if (!id_jenis_mobil_lama)
+                return res.status(400).send("ID jenis mobil lama wajib diisi untuk dihapus.");
+
+            // Cek apakah jenis mobil lama sudah dapat dihapus melalui banyaknya mobil
+            const jenis = await JenisMobil.GetById(id_jenis_mobil_lama, true);
+            if (!jenis)
+                return res.status(404).send("Jenis Mobil tidak ditemukan");
+            // jika tidak nol, artinya wajib mencantumkan id cabang baru
+            if (jenis.banyak_mobil > 0 && !id_jenis_mobil_baru)
+                return res.status(400).send("ID Jenis Mobil baru wajib diisi karena masih terdapat mobil pada jenis mobil tersebut.");
+
+            // Pindahkan dulu semua mobil dengan jenis mobil lama ke jenis mobil baru
+            const success1 = await Mobil.MoveToType(id_jenis_mobil_lama, id_jenis_mobil_baru);
+            if (success1 == false)
+                return res.status(500).send();
+
+            const success2 = await JenisMobil.Delete(id_jenis_mobil_lama);
+
+            if (success2)
+                res.send();
+            else
+                res.status(500).send();
+        });
     }
     // Menjalankan fungsi Map (Static File Server & Template Engine) di bawah
     Map(Server);
