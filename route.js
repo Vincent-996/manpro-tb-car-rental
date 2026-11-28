@@ -5,6 +5,9 @@ const Authentication = require("./modules/authentication");
 const Functions = require("./functions");
 const Formatter = require("./formatter");
 const FileIO = require("fs");
+const Cabang = require("./modules/cabang");
+const Mobil = require("./modules/mobil");
+const JenisMobil = require("./modules/jenismobil");
 const User = require("./modules/user");
 
 /**
@@ -47,6 +50,47 @@ function Route(Server) {
 
             next();
         })
+        // 1. Rute untuk Proses Login (Masuk)
+        Server.post("/api/signin", async function (req, res) {
+            const username = req.body.username?.toLowerCase()?.trim();
+            const password = req.body.password?.trim();
+
+            // Cek apakah username dan password (yang sudah di-hash) cocok di database
+            const valid = await Authentication.CheckCredentials(username, password);
+
+            if (valid) {
+                const account = (await User.Get({ username: username })).at(0);
+                // Catat sesi login baru ke tabel 'Autentikasi' di database
+                // Simpan ID sesi ke cookie browser pengguna
+                const role = await User.GetRole(account.id_user);
+                const sessionId = await Authentication.Add(account.id_user);
+
+                if (role == "pegawai") {
+                    req.session.admin = sessionId;
+                    return res.send({ url: "/admin" });
+                }
+                else if (role == "member") {
+                    req.session.member = sessionId;
+                    return res.send({ url: "/" });
+                }
+                else {
+                    return res.status(404).send("Role akun tidak ditemukan.");
+                }
+            }
+            else {
+                // Jika password salah, kirim status 401 (Unauthorized)
+                return res.status(401).send("Username atau kata sandi salah.");
+            }
+        });
+
+        Server.get(["/signin", "/signup"], async function (req, res, next) {
+            const hasAccess = await Authentication.HasAccess(req.session.member, "member");
+
+            if (hasAccess == true)
+                return res.redirect("/");
+
+            next();
+        });
 
         Server.post("/api/signup", async function (req, res) {
             const name = req.body.name;
@@ -112,6 +156,478 @@ function Route(Server) {
             }
         });
 
+        // 2. Rute untuk Proses Logout (Keluar)
+        Server.get("/signout", async function (req, res) {
+            if (req.session.member) {
+                await Authentication.Remove(req.session.member);
+                delete req.session["member"];
+            }
+
+            // Arahkan (redirect) pengguna kembali ke halaman login
+            res.redirect("/signin");
+        });
+
+
+        // 3. Middleware keamanan untuk memproteksi halaman Admin
+        // Tanda bintang (*) artinya berlaku untuk semua URL yang berawalan /admin
+        Server.get("/admin*", async function (req, res, next) {
+            // Cek apakah pengguna saat ini punya sesi aktif sebagai 'pegawai'
+            const hasAccess = await Authentication.HasAccess(req.session.admin, "pegawai");
+
+            // Jika TIDAK punya akses (belum login) dan mencoba membuka halaman selain halaman login
+            if (hasAccess == false && req.path != "/admin/signin" && req.path != "/admin/manifest.json") {
+                // Jika yang diminta adalah file script/CSS, blokir (403 Forbidden)
+                if (req.path.endsWith(".js") || req.path.endsWith(".css")) {
+                    res.setHeader("Cache-Control", "no-store");
+                    return res.status(403).send();
+                }
+                else {
+                    // Jika mencoba buka halaman HTML, tendang (redirect) ke halaman login
+                    req.session.redirect = req.url; // Ingat dia mau buka apa, supaya nanti setelah login dikembalikan ke situ
+                    return res.redirect("/admin/signin");
+                }
+            }
+            // Jika SUDAH punya akses (sudah login)
+            else if (hasAccess == true) {
+                // Kalau dia mencoba buka halaman login padahal sudah login, langsung arahkan ke Dashboard (/admin/)
+                if (req.path == "/signin") {
+                    const redirect = req.session.redirect;
+                    req.session.redirect = null;
+
+                    if (redirect)
+                        return res.redirect(redirect);
+                    else
+                        return res.redirect("/admin/");
+                }
+            }
+
+            next(); // Lanjutkan request ke tahap berikutnya
+        });
+
+        // 4. Middleware keamanan untuk memproteksi aksi manipulasi data (POST, PUT, PATCH, DELETE)
+        // Memastikan orang luar tidak bisa mengubah/menghapus data lewat tools seperti Postman tanpa login
+        Server.post("/admin*", async function (req, res, next) {
+            if (await Authentication.HasAccess(req.session.admin, "pegawai") == false)
+                res.status(403).send("Sign in terlebih dahulu untuk mengirim");
+            else
+                next();
+        });
+
+        Server.put("/admin*", async function (req, res, next) {
+            if (await Authentication.HasAccess(req.session.admin, "pegawai") == false)
+                res.status(403).send("Sign in terlebih dahulu untuk mengupdate");
+            else
+                next();
+        });
+
+        Server.patch("/admin*", async function (req, res, next) {
+            if (await Authentication.HasAccess(req.session.admin, "pegawai") == false)
+                res.status(403).send("Sign in terlebih dahulu untuk mengupdate");
+            else
+                next();
+        });
+
+        Server.delete("/admin*", async function (req, res, next) {
+            if (await Authentication.HasAccess(req.session.admin, "pegawai") == false)
+                res.status(403).send("Sign in terlebih dahulu untuk menghapus");
+            else
+                next();
+        });
+
+        Server.get("/admin/signout", async function (req, res) {
+            if (req.session.admin) {
+                await Authentication.Remove(req.session.admin);
+                delete req.session["admin"];
+            }
+
+            // Arahkan (redirect) pengguna kembali ke halaman login
+            res.redirect("/admin/signin");
+        });
+
+        // Filter untuk menandai jika request hanya meminta konten (tanpa header/footer UI)
+        Server.get("*", function (req, res, next) {
+            if (req.query.contentOnly == "true")
+                req.contentOnly = true;
+            next();
+        });
+
+
+        // Rute penyedia file media (GAMBAR)
+        // Rute untuk melihat foto profil (Avatar)
+        Server.get("/api/avatar/:accountid", async function (req, res) {
+            if (!req.params.accountid)
+                return res.status(400).send();
+
+            res.header("Content-Type", "image/webp"); // Format gambar modern
+
+            const avatarPath = "./src/avatars/" + req.params.accountid;
+
+            // Cek apakah file avatar khusus user tersebut ada di folder server
+            if (FileIO.existsSync(avatarPath))
+                res.sendFile(avatarPath, { root: "./" });
+            else
+                // Berikan avatar default jika tidak ada
+                res.sendFile("./src/avatar.webp", { root: "./" });
+        });
+
+        // Rute untuk mengunggah (upload) foto profil baru
+        Server.post("/api/avatar/:role", async function (req, res) {
+            let id;
+            if (req.params.role == "admin")
+                id = req.session.admin;
+            else if (req.params.role == "member")
+                id = req.session.member;
+            else
+                return res.status(404).send("Role tidak ditemukan");
+
+            const account = await Authentication.GetAccountId(id); // Ambil ID berdasarkan sesi saat ini
+
+            if (!id || !account)
+                return res.status(404).send("Akun tidak ditemukan.");
+
+            const buffer = req.files.file.data; // Ambil data file yang diupload
+
+            // Batasi ukuran file foto maksimal 3 Megabyte
+            if (buffer.length > 3000000)
+                return res.status(400).send("Ukuran foto tidak boleh lebih besar dari 3 MB.");
+
+            // Panggil fungsi Save di module akun untuk menyimpan dan memotong (crop) foto
+            const success = await User.Avatars.Save(account, buffer);
+
+            if (success)
+                res.send();
+            else
+                res.status(500).send();
+        });
+
+        Server.post("/api/signup", async function (req, res) {
+            const name = req.body.name;
+            const username = req.body.username?.trim()?.toLowerCase();
+            const password = req.body.password;
+            const nomor_telepon = req.body.nomor_telepon;
+            const nomor_ktp = req.body.nomor_ktp;
+            const alamat_user = req.body.alamat;
+
+            // validasi input
+            if (name) {
+                const isValid = name.trim().length >= 3;
+                if (!isValid)
+                    return res.status(400).send("Masukkan nama dengan benar");
+            }
+            else {
+                return res.status(400).send("Nama tidak boleh kosong");
+            }
+
+            if (username) {
+                const isValid1 = await User.IsUsernameExists(username) == false;
+                const isValid2 = /^[a-z0-9_.]+$/.test(username);
+
+                if (!isValid1)
+                    return res.status(400).send("Username \"" + username + "\" sudah digunakan");
+
+                if (!isValid2)
+                    return res.status(400).send("Username tidak valid.");
+            }
+            else {
+                return res.status(400).send("Username tidak boleh kosong");
+            }
+
+            if (nomor_telepon) {
+                const isValid = Formatter.PhoneNumber(nomor_telepon, true) != "-";
+                if (!isValid)
+                    return res.status(400).send("Nomor telepon tidak valid");
+            }
+            else {
+                return res.status(400).send("Nomor telepon tidak boleh kosong");
+            }
+
+            if (nomor_ktp) {
+                const isValid = /[0-9]/.test(nomor_ktp) && nomor_ktp.trim().length == 16;
+                if (!isValid)
+                    return res.status(400).send("Nomor KTP harus berupa 16 digit");
+            }
+            else {
+                return res.status(400).send("Nomor KTP tidak boleh kosong");
+            }
+
+            const accountId = await User.Add("member", name, nomor_ktp, nomor_telepon, username, password, null, alamat_user);
+
+            if (accountId) {
+                // jika berhasil, langsung auto sign-in
+                const sessionId = await Authentication.Add(accountId);
+                // Simpan ID sesi ke cookie browser pengguna
+                req.session.member = sessionId;
+                res.send();
+            }
+            else {
+                res.status(500).send();
+            }
+        });
+
+        // Rute untuk melihat gambar thumbnail mobil/cabang
+        Server.get("/api/thumbnail/:kind/:id", async function (req, res) {
+            if (!req.params.id)
+                return res.status(400).send();
+
+            res.header("Content-Type", "image/webp");
+            const thumbnailPath = "./src/thumbnails/" + req.params.kind + "/" + req.params.id;
+
+            // Cek apakah file thumbnail ada, jika tidak berikan gambar kosong (blank)
+            if (FileIO.existsSync(thumbnailPath))
+                res.sendFile(thumbnailPath, { root: "./" });
+            else
+                res.sendFile("./src/blank.png", { root: "./" });
+
+
+        });
+        Server.post("/api/thumbnail/:kind/:id", async function (req, res) {
+            const id = req.params.id;
+            const kind = req.params.kind;
+
+            let entity;
+
+            if (kind == "branch")
+                entity = await Cabang.GetById(id);
+            else if (kind == "car")
+                entity = await Mobil.GetById(id);
+            else
+                return res.status(404).send("Jenis thumbnail tidak ditemukan.");
+
+            if (!id || !entity)
+                return res.status(404).send("Tujuan thumbnail tidak ditemukan.");
+
+            const buffer = req.files.file.data; // Ambil data file yang diupload
+
+            // Batasi ukuran file foto maksimal 3 Megabyte
+            if (buffer.length > 3000000)
+                return res.status(400).send("Ukuran foto tidak boleh lebih besar dari 3 MB.");
+
+            // Panggil fungsi Save di module akun untuk menyimpan dan memotong (crop) foto
+            let success = false;
+            if (kind == "branch")
+                success = await Cabang.Thumbnails.Save(id, buffer);
+            else if (kind == "car")
+                success = await Mobil.Thumbnails.Save(id, buffer);
+
+            if (success)
+                res.send();
+            else
+                res.status(500).send();
+        });
+
+
+        // 2. Cabang
+        // 2.1. Method untuk mendapatkan daftar cabang
+        Server.get("/api/branch", async function (req, res) {
+            const keyword = req.query.search;
+
+            const branches = await Cabang.GetByKeyword(keyword, req.query.summary == "1");
+            res.send(branches);
+        });
+
+        // 2.2. Method untuk menambah cabang baru
+        Server.post("/api/branch", async function (req, res) {
+            const { nama_cabang, alamat_cabang } = req.body;
+
+            if (!nama_cabang || !alamat_cabang) {
+                return res.status(400).send("Data cabang tidak lengkap.");
+            }
+
+            const isSuccess = await Cabang.Add(nama_cabang, alamat_cabang);
+            if (isSuccess)
+                res.send();
+            else
+                res.status(500).send();
+        });
+
+        // 2.3. Method untuk mengupdate cabang
+        Server.put("/api/branch", async function (req, res) {
+            const { id_cabang, nama_cabang, alamat_cabang } = req.body;
+
+            if (!id_cabang)
+                return res.status(400).send("ID Cabang wajib diisi.");
+
+            const isSuccess = await Cabang.Update(id_cabang, nama_cabang, alamat_cabang);
+            if (isSuccess)
+                res.send();
+            else
+                res.status(500).send();
+        });
+
+        // 2.4. Method untuk menghapus cabang
+        Server.delete("/api/branch", async function (req, res) {
+            const id_cabang_lama = req.body.id_cabang_lama;
+            const id_cabang_baru = req.body.id_cabang_baru;
+
+            if (!id_cabang_lama)
+                return res.status(400).send("ID Cabang lama wajib diisi.");
+
+            // Cek apakah cabang mobil lama sudah dapat dihapus melalui banyaknya mobil
+            const cabang = await Cabang.GetById(id_cabang_lama, true);
+            if (!cabang)
+                return res.status(404).send("Cabang tidak ditemukan");
+            // jika tidak nol, artinya wajib mencantumkan id cabang baru
+            if ((cabang.banyak_mobil > 0 || cabang.banyak_pegawai > 0) && !id_cabang_baru)
+                return res.status(400).send("ID Cabang baru wajib diisi karena masih terdapat mobil atau pegawai pada cabang saat ini.");
+
+            // Pindahkan dulu semua mobil dengan cabang mobil lama ke cabang mobil baru
+            const success1 = await Mobil.MoveToBranch(id_cabang_lama, id_cabang_baru);
+            if (success1 == false)
+                return res.status(500).send("Gagal saat memindahkan mobil dari cabang lama ke cabang baru.");
+
+            const success2 = await User.MoveToBranch(id_cabang_lama, id_cabang_baru);
+            if (success2 == false)
+                return res.status(500).send("Gagal saat memindahkan pegawai dari cabang lama ke cabang baru.");
+
+            const success3 = await Cabang.Delete(id_cabang_lama);
+
+            if (success3)
+                res.send();
+            else
+                res.status(500).send();
+        });
+
+
+        // 3. Mobil
+        // Logikanya persis sama seperti Pegawai dan Cabang (CRUD: Create, Read, Update, Delete)
+        // 3.1 Method untuk mendapatkan daftar mobil
+        Server.get("/api/car", async function (req, res) {
+            const keyword = req.query.search;
+
+            const filters = {
+                type: req.query.type,
+                available: req.query.available,
+                branch: req.query.branch
+            };
+
+            const sort = {
+                by: req.query.sort_by,
+                order: req.query.sort_order
+            };
+
+            const cars = await Mobil.GetByKeyword(keyword, filters, sort);
+            res.send(cars);
+        });
+
+        // 3.2 Method untuk menambahkan mobil baru
+        Server.post("/api/car", async function (req, res) {
+            const {
+                plat_nomor, id_jenis_mobil, nama_mobil, biaya_sewa_harian,
+                biaya_denda_harian, id_cabang
+            } = req.body;
+
+            if (!plat_nomor || !id_jenis_mobil || !nama_mobil || !biaya_sewa_harian || !biaya_denda_harian || !id_cabang) {
+                return res.status(400).send("Data mobil tidak lengkap.");
+            }
+
+            const success = await Mobil.Add(
+                plat_nomor,
+                id_jenis_mobil,
+                nama_mobil,
+                biaya_sewa_harian,
+                biaya_denda_harian,
+                id_cabang
+            );
+
+            if (success) {
+                res.send();
+            } else {
+                res.status(500).send();
+            }
+        })
+
+        // 3.3 Method untuk mengupdate data mobil
+        Server.put("/api/car", async function (req, res) {
+            const {
+                plat_nomor, plat_nomor_baru, id_jenis_mobil, nama_mobil, biaya_sewa_harian,
+                biaya_denda_harian, id_cabang
+            } = req.body;
+
+            if (!plat_nomor)
+                return res.status(400).send("Plat nomor wajib diisi untuk update.");
+
+            const success =
+                await Mobil.Update(
+                    plat_nomor, plat_nomor_baru,
+                    id_jenis_mobil, nama_mobil, biaya_sewa_harian,
+                    biaya_denda_harian, id_cabang
+                );
+
+            if (success)
+                res.send();
+            else
+                res.status(500).send();
+        });
+
+        // 4. Jenis Mobil
+        // 4.1.
+        Server.get("/api/car/type", async function (req, res) {
+            const cars = await JenisMobil.Get(req.query.summary == "1");
+            res.send(cars);
+        })
+        // 4.2.
+        Server.post("/api/car/type", async function (req, res) {
+            const nama_jenis_mobil = req.body.nama_jenis_mobil;
+            const kapasitas_penumpang = req.body.kapasitas_penumpang;
+
+            if (!nama_jenis_mobil || !kapasitas_penumpang) {
+                return res.status(400).send("Nama jenis mobil dan kapasitas penumpang wajib diisi.");
+            }
+
+            const success = await JenisMobil.Add(nama_jenis_mobil, kapasitas_penumpang);
+
+            if (success) {
+                res.send();
+            } else {
+                res.status(500).send();
+            }
+        })
+        // 4.3.
+        Server.put("/api/car/type", async function (req, res) {
+            const id_jenis_mobil = req.body.id_jenis_mobil;
+            const nama_jenis_mobil = req.body.nama_jenis_mobil;
+            const kapasitas_penumpang = req.body.kapasitas_penumpang;
+
+            if (!id_jenis_mobil) {
+                return res.status(400).send("ID jenis mobil wajib diisi untuk update.");
+            }
+
+            const success = await JenisMobil.Update(id_jenis_mobil, nama_jenis_mobil, kapasitas_penumpang);
+
+            if (success) {
+                res.send();
+            } else {
+                res.status(500).send();
+            }
+        });
+        // 4.4.
+        Server.delete("/api/car/type", async function (req, res) {
+            const id_jenis_mobil_lama = req.body.id_jenis_mobil_lama;
+            const id_jenis_mobil_baru = req.body.id_jenis_mobil_baru;
+
+            if (!id_jenis_mobil_lama)
+                return res.status(400).send("ID jenis mobil lama wajib diisi untuk dihapus.");
+
+            // Cek apakah jenis mobil lama sudah dapat dihapus melalui banyaknya mobil
+            const jenis = await JenisMobil.GetById(id_jenis_mobil_lama, true);
+            if (!jenis)
+                return res.status(404).send("Jenis Mobil tidak ditemukan");
+            // jika tidak nol, artinya wajib mencantumkan id cabang baru
+            if (jenis.banyak_mobil > 0 && !id_jenis_mobil_baru)
+                return res.status(400).send("ID Jenis Mobil baru wajib diisi karena masih terdapat mobil pada jenis mobil tersebut.");
+
+            // Pindahkan dulu semua mobil dengan jenis mobil lama ke jenis mobil baru
+            const success1 = await Mobil.MoveToType(id_jenis_mobil_lama, id_jenis_mobil_baru);
+            if (success1 == false)
+                return res.status(500).send();
+
+            const success2 = await JenisMobil.Delete(id_jenis_mobil_lama);
+
+            if (success2)
+                res.send();
+            else
+                res.status(500).send();
+        });
     }
     // Menjalankan fungsi Map (Static File Server & Template Engine) di bawah
     Map(Server);
