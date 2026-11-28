@@ -2,6 +2,52 @@
 
 <style>
     @import url("/member.css");
+
+    #PopOver_RentCar .thumbnail {
+        position: relative;
+        display: grid;
+        width: calc(100% + 2 * var(--padding));
+        background: var(--gray-4);
+        margin: calc(var(--padding) * -2 - 1.15em - 15px) calc(var(--padding) * -1) var(--padding);
+    }
+        #PopOver_RentCar .thumbnail #Image_RentCarThumbnail {
+            width: 100%;
+            height: auto;
+            aspect-ratio: 4/3;
+            object-fit: cover;
+            filter: brightness(0.6);
+        }
+        #PopOver_RentCar .thumbnail #Button_ViewThumbnail {
+            position: absolute;
+            bottom: var(--padding);
+            right: var(--padding);
+            color: var(--text);
+            padding: 0;
+        }
+        #PopOver_RentCar .thumbnail .details {
+            display: grid;
+            margin: var(--padding);
+            position: absolute;
+            left: 0;
+            right: 30px;
+            bottom: 0;
+        }
+            #PopOver_RentCar .thumbnail .details span {
+                font-size: 1.2em;
+            }
+            #PopOver_RentCar .thumbnail .details span:first-child {
+                font-weight: bold;
+            }
+        #PopOver_RentCar #Section_RentCarThumbnailFull {
+            grid-auto-rows: max-content auto;
+        }
+            #PopOver_RentCar #Section_RentCarThumbnailFull .content {
+                padding: 0;
+            }
+            #PopOver_RentCar #Section_RentCarThumbnailFull #Image_RentCarThumbnailFull {
+                width: 100%;
+                height: 100%;
+            }
 </style>
 
 <section>
@@ -27,15 +73,328 @@
         <br/>
         <h3>Selamat Datang di<br/>DW Car Rental</h3>
     </div>
-    <div class="content" id="Content_Main">
+    <div class="content loading" id="Content_Main">
+        <div class="progressring" id="Loading_Main"></div>
+    </div>
+</section>
+<section>
+    <div class="header">
+        <div class="buttons"></div>
+    </div>
+    <div class="content" id="Content_More">
+        <div class="progressring" id="Loading_More"></div>
     </div>
 </section>
 
+<div class="popover" id="PopOver_RentCar">
+    <div class="activity">
+        <section>
+            <div class="header cascaded">
+                <div class="title hide">Detail Mobil</div>
+                <div class="buttons dynamic" theme="dark">
+                    <button id="Button_CancelRentCar">Tutup</button>
+                </div>
+            </div>
+            <div class="content">
+                <div class="thumbnail" theme="dark">
+                    <img id="Image_RentCarThumbnail"/>
+                    <div class="details">
+                        <span id="Text_RentCarName"></span>
+                        <span id="Text_RentCarNumber"></span>
+                    </div>
+                    <button id="Button_ViewThumbnail" class="plain icon">&#xeae8;</button>
+                </div>
+                <div class="list" ad-header="Informasi Mobil">
+                    <div class="stack iconed">
+                        <span class="icon">&#xee57;</span>
+                        <div class="vertical">
+                            <span>Jenis Mobil</span>
+                            <span id="Text_RentCarType"></span>
+                        </div>
+                    </div>
+                    <div class="stack iconed">
+                        <span class="icon">&#xf83e;</span>
+                        <div class="vertical">
+                            <span>Kapasitas Penumpang</span>
+                            <span id="Text_RentCarPassenger"></span>
+                        </div>
+                    </div>
+                    <div class="stack iconed">
+                        <span class="icon">&#xf67a;</span>
+                        <div class="vertical">
+                            <span>Cabang</span>
+                            <span id="Text_RentCarBranch"></span>
+                        </div>
+                    </div>
+                    <div class="stack iconed">
+                        <span class="icon">&#xf0f0;</span>
+                        <div class="vertical">
+                            <span>Biaya Sewa Harian</span>
+                            <span id="Text_RentCarPrice"></span>
+                        </div>
+                    </div>
+                </div>
+            </div>   
+        </section> 
+        <section id="Section_RentCarThumbnailFull">
+            <div class="header cascaded"></div>
+            <div class="content">
+                <img id="Image_RentCarThumbnailFull"/>
+            </div>
+        </section>
+    </div>
+</div>
+
 <script>
+    window.onload = async function() {
+        await fetchTypes();
+        await fetchBranches(); 
+        appendCars(await fetchCars());
+        Loading_Main.classList.add("hidden");
+        Content_Main.classList.remove("loading");
+    }
+
+    Content_Main.clearItems =
+    Content_More.clearItems = function() {
+        for (const child of [...this.children]) {
+            if (child.tagName == "SECTION" && child.itemContainer) {
+                child.itemContainer.innerHTML = null;
+            }
+        }
+    }
+
     Content_Main.parentNode.onscroll = function() {
         if (this.scrollTop > 250)
             Grid_Heading.classList.add("scroll");
         else
             Grid_Heading.classList.remove("scroll");
+    }
+
+    Button_CancelRentCar.onclick = function() {
+        PopOver_RentCar.close();
+    }
+
+    Button_ViewThumbnail.onclick = function() {
+        const activity = PopOver_RentCar.container.children[0];
+        activity.navigateTo(1);
+    }
+
+    async function fetchCars(filters = []) {
+        const dummyHost = "http://aga.pe";
+        let url = new URL(dummyHost + "/api/car");
+        
+        if (filters.length > 0) {
+            for (const filter of filters) {
+                url.searchParams.set(filter.name, filter.value);
+            }
+        }
+
+        url = url.toString().replace(dummyHost, "");
+        const cars = await $.get(url);
+        return cars;
+    }
+
+    async function appendCars(cars, content = Content_Main) {
+        content.clearItems();
+        
+        for (const child of [...content.children]) {
+            if (child.tagName == "SECTION" && child.itemContainer) {
+                child.classList.add("hidden");
+            }
+        }
+
+        for (const car of cars) {
+            const itemElement = renderCar(car);
+            let section = sections.get(car.id_jenis_mobil);
+            if (section != null) {
+                section.itemContainer.append(itemElement);
+                section.classList.remove("hidden");
+            }
+        }
+
+        for (const child of [...content.children]) {
+            if (child.tagName == "SECTION" && child.itemContainer && !child.classList.contains("hidden")) {
+                child.scrollLeft = 0;
+                child.updateScrollState();
+            }
+        }
+    }
+
+    function renderCar(car) {
+        const branch = branches.find(o => o.id_cabang == car.id_cabang);
+        const type = sections.get(car.id_jenis_mobil)?.data;
+
+        const thumbnailElement = document.createElement("img");
+        thumbnailElement.src = "/api/thumbnail/car/" + car.plat_nomor.replaceAll(" ", "");
+        thumbnailElement.classList.add("thumbnail");
+
+        const nameElement = document.createElement("span");
+        nameElement.classList.add("primary");
+        nameElement.innerText = car.nama_mobil;
+
+        const numberElement = document.createElement("span");
+        numberElement.classList.add("secondary");
+        numberElement.innerText = car.plat_nomor;
+
+        const branchElement = document.createElement("span");
+        branchElement.innerText = branch.nama_cabang;
+        branchElement.setAttribute("icon", "\uf67a");
+
+        const priceElement = document.createElement("span");
+        priceElement.innerText = Formatter.Amount(car.biaya_sewa_harian);
+        priceElement.setAttribute("icon", "\uf0f0");
+
+        const capacityElement = document.createElement("span");
+        capacityElement.innerText = type.kapasitas_penumpang;
+        capacityElement.setAttribute("icon", "\uf83e");
+        
+        const detailsElement = document.createElement("div");
+        detailsElement.classList.add("details");
+        detailsElement.append(capacityElement);
+        detailsElement.append(priceElement);
+        detailsElement.append(branchElement);
+
+        const groupElement = document.createElement("div");
+        groupElement.classList.add("group");
+        groupElement.append(nameElement);
+        groupElement.append(numberElement);
+        groupElement.append(detailsElement);
+
+        const itemElement = document.createElement("div");
+        itemElement.classList.add("item");
+        
+        itemElement.append(thumbnailElement);
+        itemElement.append(groupElement);
+        itemElement.data = car;
+        itemElement.onclick = function() {
+            Image_RentCarThumbnail.src = "";
+
+            Image_RentCarThumbnail.src = thumbnailElement.src;
+            Image_RentCarThumbnailFull.src = thumbnailElement.src;
+            Text_RentCarName.innerText = car.nama_mobil;
+            Text_RentCarNumber.innerText = car.plat_nomor;
+            Text_RentCarType.innerText = type.nama_jenis_mobil;
+            Text_RentCarPassenger.innerText = type.kapasitas_penumpang;
+            Text_RentCarBranch.innerText = branch.nama_cabang;
+            Text_RentCarPrice.innerText = Formatter.Amount(car.biaya_sewa_harian) + "/hari";
+
+            const activity = PopOver_RentCar.container.children[0];
+            activity.sections[0].scrollTop = 0;
+            activity.navigateTo(0, true);
+            PopOver_RentCar.containerElement = itemElement;
+            PopOver_RentCar.open(thumbnailElement);
+        }
+
+        return itemElement;
+    }
+
+    async function fetchTypes() {
+        const types = await $.get("/api/car/type");
+        window.types = types;
+        
+        Content_Main.clearItems();
+        for (const type of types) {
+            const itemElement = renderType(type);
+            Content_Main.append(itemElement);
+            itemElement.updateScrollState();
+        }
+    }
+
+    const sections = new Map();
+    function renderType(type, isScrollable = true) {
+        const sectionElement = document.createElement("section");
+
+        const itemsElement = document.createElement("div");
+        itemsElement.classList.add("items");
+
+        const arrowLeftElement = document.createElement("div");
+        arrowLeftElement.classList.add("arrow");
+        arrowLeftElement.classList.add("prev");
+        arrowLeftElement.innerText = "\uef3d";
+        arrowLeftElement.onclick = function() {
+            itemsElement.scrollLeft -= itemsElement.children[0]?.clientWidth || 0;
+        }
+        
+        const arrowRightElement = document.createElement("div");
+        arrowRightElement.classList.add("arrow");
+        arrowRightElement.classList.add("next");
+        arrowRightElement.innerText = "\uef3e";
+        arrowRightElement.onclick = function() {
+            itemsElement.scrollLeft += itemsElement.children[0]?.clientWidth || 0;
+        }
+
+        if (isScrollable) {
+            sectionElement.append(arrowLeftElement);
+            sectionElement.append(arrowRightElement);
+        }
+        sectionElement.append(itemsElement);
+        sectionElement.itemContainer = itemsElement;
+        sectionElement.setAttribute("ad-header", type.nama_jenis_mobil);
+        sectionElement.onheaderclick = async function() {
+            if (window["Section_Type"] == null) {
+                const itemElement = renderType(
+                    {
+                        id_jenis_mobil: null,
+                        nama_jenis_mobil: "",
+                    }, 
+                    false
+                );
+                itemElement.id = "Section_Type";
+                Content_More.append(itemElement);
+            }
+            Loading_More.classList.remove("hidden");
+            Content_More.clearItems();
+            
+            const activity = Content_Main.parentNode.parentNode;
+            activity.sections[1].name = type.nama_jenis_mobil;
+            activity.navigateTo(1);
+
+            fetchCars([{ name: "type", value: type.id_jenis_mobil }])
+                .then(function(cars) {
+                    for (const car of cars) {
+                        const itemElement = renderCar(car);
+                        Section_Type.itemContainer.append(itemElement);
+                    }
+                    Loading_More.classList.add("hidden");
+                })
+
+            await Delay(1000);
+        }
+        sectionElement.data = type;
+        sections.set(type.id_jenis_mobil, sectionElement);
+        
+        const updateScrollState = function() {
+            const containerWidth = parseInt(itemsElement.getClientRects()[0]?.width || 0);
+            const scrollWidth = parseInt(itemsElement.scrollWidth);
+
+            if (scrollWidth - 5 < containerWidth) {
+                arrowLeftElement.classList.add("hidden");
+                arrowRightElement.classList.add("hidden");
+            }
+            else if (itemsElement.scrollLeft < 20) {
+                arrowLeftElement.classList.add("hidden");
+                arrowRightElement.classList.remove("hidden");
+            }
+            else if (itemsElement.scrollLeft < scrollWidth - containerWidth - 20) {
+                arrowLeftElement.classList.remove("hidden");
+                arrowRightElement.classList.remove("hidden");
+            }
+            else {
+                arrowLeftElement.classList.remove("hidden");
+                arrowRightElement.classList.add("hidden");
+            }
+        }
+
+        itemsElement.onscroll = updateScrollState;
+        sectionElement.updateScrollState = updateScrollState;
+        window.addEventListener("resize", updateScrollState);
+
+        return sectionElement;
+    }
+
+    async function fetchBranches() {
+        const branches = await $.get("/api/branch");
+        window.branches = branches;
+        return branches;
     }
 </script>
