@@ -9,6 +9,8 @@ const Cabang = require("./modules/cabang");
 const Mobil = require("./modules/mobil");
 const JenisMobil = require("./modules/jenismobil");
 const User = require("./modules/user");
+const Transaksi = require("./modules/transaksi");
+const Kondisi = require("./modules/kondisi");
 
 /**
  * Fungsi utama pengatur rute (Router).
@@ -628,6 +630,182 @@ function Route(Server) {
             else
                 res.status(500).send();
         });
+
+        // 5. Riwayat Harga Mobil
+        // 5.1
+        Server.get("/api/car/pricehistory/:plat_nomor", async function (req, res) {
+            const result = await Mobil.PriceHistory.Get(req.params.plat_nomor);
+            res.send(result || []);
+        });
+
+
+        // 5. Transaksi
+        // 5.1 Method untuk mendapatkan daftar riwayat (dengan fitur pencarian, filter, dan urutan)
+        Server.get("/api/transaction", async function (req, res) {
+
+            const keyword = req.query.search;
+
+            const filters = {
+                id_member: req.query.id_member,
+                id_pegawai: req.query.id_pegawai,
+                active: req.query.active,
+                payment_status: req.query.payment_status
+            };
+
+            const sort = {
+                by: req.query.sort_by,
+                order: req.query.sort_order
+            };
+
+            const result = await Transaksi.GetByKeyword(keyword, filters, sort);
+            res.send(result);
+        });
+
+        // 5.2 Method untuk menambahkan transaksi/riwayat baru (Mulai Sewa)
+        Server.post("/api/transaction", async function (req, res) {
+            const id_member = req.body.id_member;
+            const id_pegawai = req.body.id_pegawai;
+            const plat_nomor = req.body.plat_nomor;
+            const tanggal_mulai = req.body.tanggal_mulai;
+            const tanggal_rencana_selesai = req.body.tanggal_rencana_selesai;
+            const metode_pembayaran = req.body.metode_pembayaran || "tunai";
+
+            const files = [].concat(req.files?.kondisi_files || []);
+            const descriptions = [].concat(req.body.kondisi_descriptions || []);
+
+            if (!id_member || !plat_nomor || !tanggal_mulai || !tanggal_rencana_selesai)
+                return res.status(400).send("Data tidak lengkap.");
+
+            // if (!Pembayaran.AllowedMethods.includes(metode_pembayaran))
+            //     return res.status(400).send("Metode pembayaran tidak valid.");
+
+            if (files.length == 0 || descriptions.length == 0)
+                return res.status(400).send("Kondisi tidak boleh kosong.");
+
+            if (files.some(o => o?.data == "" || o?.data == null) == true) {
+                return res.status(400).send("Foto kondisi tidak boleh kosong.");
+            }
+            else if (descriptions.some(o => o == "" || o == null) == true) {
+                return res.status(400).send("Deskripsi kondisi tidak boleh kosong.");
+            }
+
+            // Pastikan mobil sedang tidak digunakan
+            const mobil = await Mobil.GetById(plat_nomor);
+            if (mobil.status_ketersediaan == "disewa")
+                return res.status(400).send("Mobil sedang tidak tersedia untuk disewa.");
+
+            const id_transaksi = await Transaksi.Add(id_member, id_pegawai, plat_nomor, tanggal_mulai, tanggal_rencana_selesai);
+
+            if (!id_transaksi) {
+                return res.status(500).send("Gagal membuat data transaksi.");
+            }
+
+            for (let i = 0; i < files.length; i++) {
+                await Kondisi.Add(
+                    id_transaksi,
+                    files[i].data,
+                    descriptions[i],
+                    "awal"
+                );
+            }
+
+            // await Pembayaran.Add(id_transaksi, metode_pembayaran);
+
+            res.send();
+        });
+
+        // 5.3 Method untuk mengupdate transaksi (Pengembalian Mobil)
+        Server.put("/api/transaction", async function (req, res) {
+            const id_transaksi = req.body.id_transaksi;
+            const plat_nomor = req.body.plat_nomor;
+
+            if (!id_transaksi || !plat_nomor)
+                return res.status(400).send("Data transaksi tidak lengkap.");
+
+            const success = await Transaksi.Finish(id_transaksi, plat_nomor);
+
+            if (success)
+                res.send();
+            else
+                res.status(500).send();
+        });
+
+        // 7. Kondisi
+        // 7.1 Method untuk mendapatkan daftar kondisi pengecekan
+        Server.get("/api/condition", async function (req, res) {
+            const id_transaksi = req.query.id_transaksi;
+            let result;
+
+            // Kalau ada parameter id_transaksi, tarik spesifik riwayat transaksinya
+            // Kalau kosong, tarik semua data kondisi
+            if (id_transaksi) {
+                result = await Kondisi.GetByTransaksi(id_transaksi);
+            } else {
+                result = await Kondisi.Get();
+            }
+
+            res.send(result);
+        });
+
+        // 7.2 Method untuk menambahkan kondisi baru (Upload foto fisik mobil)
+        Server.post("/api/condition", async function (req, res) {
+            const id_transaksi = req.body.id_transaksi;
+            const deskripsi_kondisi = req.body.deskripsi_kondisi?.substring(0, 255);
+            const tipe_pengecekan = req.body.tipe_pengecekan;
+
+            // Mengambil buffer gambar dari upload
+            const foto_kondisi = req.files?.file?.data;
+
+            if (!id_transaksi || !foto_kondisi || !deskripsi_kondisi || !tipe_pengecekan) {
+                return res.status(400).send("Data kondisi tidak lengkap. Pastikan foto juga diupload.");
+            }
+
+            const success = await Kondisi.Add(id_transaksi, foto_kondisi, deskripsi_kondisi, tipe_pengecekan);
+
+            if (success)
+                res.send();
+            else
+                res.status(500).send();
+        });
+
+        // 7.3 Method untuk mengupdate data kondisi
+        Server.put("/api/condition", async function (req, res) {
+            const id_kondisi = req.body.id_kondisi;
+            const id_transaksi = req.body.id_transaksi;
+            const deskripsi_kondisi = req.body.deskripsi_kondisi;
+            const tipe_pengecekan = req.body.tipe_pengecekan;
+
+            // Foto bersifat opsional saat update
+            const foto_kondisi = req.files?.file?.data;
+
+            if (!id_kondisi) {
+                return res.status(400).send("ID Kondisi wajib diisi untuk melakukan update.");
+            }
+
+            const success = await Kondisi.Update(id_kondisi, id_transaksi, foto_kondisi, deskripsi_kondisi, tipe_pengecekan);
+
+            if (success)
+                res.send();
+            else
+                res.status(500).send();
+        });
+
+        // 7.4 Method untuk menghapus riwayat kondisi
+        Server.delete("/api/condition", async function (req, res) {
+            const id_kondisi = req.body.id_kondisi;
+
+            if (!id_kondisi) {
+                return res.status(400).send("ID Kondisi wajib diisi untuk dihapus.");
+            }
+
+            const success = await Kondisi.Delete(id_kondisi);
+
+            if (success)
+                res.send();
+            else
+                res.status(500).send();
+        });
+
     }
     // Menjalankan fungsi Map (Static File Server & Template Engine) di bawah
     Map(Server);
