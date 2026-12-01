@@ -11,6 +11,7 @@ const JenisMobil = require("./modules/jenismobil");
 const User = require("./modules/user");
 const Transaksi = require("./modules/transaksi");
 const Kondisi = require("./modules/kondisi");
+const Pembayaran = require("./modules/pembayaran");
 
 /**
  * Fungsi utama pengatur rute (Router).
@@ -773,8 +774,8 @@ function Route(Server) {
         if (!id_member || !plat_nomor || !tanggal_mulai || !tanggal_rencana_selesai)
             return res.status(400).send("Data tidak lengkap.");
 
-        // if (!Pembayaran.AllowedMethods.includes(metode_pembayaran))
-        //     return res.status(400).send("Metode pembayaran tidak valid.");
+        if (!Pembayaran.AllowedMethods.includes(metode_pembayaran))
+            return res.status(400).send("Metode pembayaran tidak valid.");
 
         if (files.length == 0 || descriptions.length == 0)
             return res.status(400).send("Kondisi tidak boleh kosong.");
@@ -954,6 +955,66 @@ function Route(Server) {
         }
 
         const success = await Kondisi.Delete(id_kondisi);
+
+        if (success)
+            res.send();
+        else
+            res.status(500).send();
+    });
+
+    // 8. Pembayaran
+    // 8.1 Method untuk mendapatkan data pembayaran
+    Server.get("/api/payment", async function (req, res) {
+        const id_transaksi = req.query.id_transaksi;
+        let result;
+
+        if (id_transaksi) {
+            result = await Pembayaran.GetByTransaksi(id_transaksi);
+        } else {
+            result = await Pembayaran.Get();
+        }
+
+        res.send(result);
+    });
+
+    // 8.2 Method untuk mencatat / memperbarui metode pembayaran transaksi
+    Server.post("/api/payment", async function (req, res) {
+        const id_transaksi = req.body.id_transaksi;
+        const metode_pembayaran = req.body.metode_pembayaran;
+
+        if (!id_transaksi || !metode_pembayaran) {
+            return res.status(400).send("ID transaksi dan metode pembayaran wajib diisi.");
+        }
+
+        if (!Pembayaran.AllowedMethods.includes(metode_pembayaran)) {
+            return res.status(400).send("Metode pembayaran tidak valid.");
+        }
+
+        const success = await Pembayaran.Add(id_transaksi, metode_pembayaran);
+
+        if (success)
+            res.send();
+        else
+            res.status(500).send();
+    });
+
+    // 8.3 Method untuk memverifikasi pembayaran (khusus pegawai)
+    Server.put("/api/payment", async function (req, res) {
+        if (await Authentication.HasAccess(req.session.admin, "pegawai") == false)
+            return res.status(403).send("Sign in terlebih dahulu sebagai pegawai untuk memverifikasi pembayaran.");
+
+        const id_transaksi = req.body.id_transaksi;
+        const metode_pembayaran = req.body.metode_pembayaran || null;
+
+        if (!id_transaksi) {
+            return res.status(400).send("ID transaksi wajib diisi untuk verifikasi pembayaran.");
+        }
+
+        if (metode_pembayaran && !Pembayaran.AllowedMethods.includes(metode_pembayaran)) {
+            return res.status(400).send("Metode pembayaran tidak valid.");
+        }
+
+        const success = await Pembayaran.Verify(id_transaksi, metode_pembayaran);
 
         if (success)
             res.send();
