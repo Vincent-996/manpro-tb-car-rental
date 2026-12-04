@@ -343,6 +343,21 @@
             </div>
         </div>
 
+        <div class="list" ad-header="Pembayaran">
+            <div class="stack">
+                <span>Metode</span>
+                <span id="Text_PaymentMethod" class="selectable"></span>
+            </div>
+            <div class="stack">
+                <span>Status</span>
+                <span id="Text_PaymentStatus" class="selectable"></span>
+            </div>
+            <div class="stack">
+                <span>Waktu Bayar</span>
+                <span id="Text_PaymentDate" class="selectable"></span>
+            </div>
+        </div>
+
         <div class="list" ad-header="Kondisi Awal" id="List_InitialCondition"></div>
         <div class="list" ad-header="Kondisi Akhir" id="List_FinalCondition"></div>
     </div>
@@ -482,6 +497,16 @@
         const context = Components.ContextMenu.List.find(o => o.id == "menu_transaction");
         const commands = [];
 
+        if (transaction.status_pembayaran != "lunas") {
+            commands.push({
+                Title: "Verifikasi Pembayaran",
+                Icon: "ef1d",
+                Action: function() {
+                    verifyPayment(transaction);
+                }
+            });
+        }
+
         if (!transaction.tanggal_aktual_selesai) {
             commands.push({
                 Title: "Selesaikan Sewa",
@@ -506,6 +531,53 @@
             context.commands = commands;
             Components.ContextMenu.Open("menu_transaction", this, event);
         }
+    }
+
+    function verifyPayment(transaction) {
+        Components.ActionSheet.Open({
+            Title: "Verifikasi pembayaran?",
+            Description: "Status pembayaran akan diubah menjadi lunas.",
+            Actions: [
+                {
+                    Title: "Verifikasi",
+                    Type: "Plain.Accent",
+                    Action: function() {
+                        return new Promise(function(resolve) {
+                            $.ajax({
+                                type: "PUT",
+                                url: "/api/payment",
+                                data: {
+                                    id_transaksi: transaction.id_transaksi
+                                },
+                                success: async function() {
+                                    await fetchTransactions();
+                                    Components.Notification.Send({
+                                        Id: "payment_verified",
+                                        Icon: "\uef1d",
+                                        Title: "Pembayaran Terverifikasi",
+                                        Message: "Status pembayaran telah diubah menjadi lunas."
+                                    });
+                                    resolve(true);
+                                },
+                                error: function(error) {
+                                    Components.Notification.Send({
+                                        Id: "payment_failed",
+                                        Icon: "\ufe60",
+                                        Title: "Gagal Memverifikasi Pembayaran",
+                                        Message: error.responseText || "Ada yang salah (" + error.status + ")"
+                                    });
+                                    resolve(false);
+                                }
+                            });
+                        });
+                    }
+                },
+                {
+                    Title: "Batal",
+                    Type: "Footer"
+                }
+            ]
+        });
     }
 
     List_AddReturnCondition.onaction = function() {
@@ -777,6 +849,12 @@
         }
     }
 
+    const paymentMethodLabels = {
+        tunai: "Tunai",
+        transfer: "Transfer Bank",
+        qris: "QRIS"
+    };
+
     function renderTransaction(transaction) {
         const thumbnailElement = document.createElement("img");
         thumbnailElement.src = "/api/thumbnail/car/" + transaction.plat_nomor.replaceAll(" ", "");
@@ -813,9 +891,22 @@
             statusElement.classList.add("active");
         }
 
+        const paymentStatusElement = document.createElement("span");
+        paymentStatusElement.classList.add("status");
+
+        if (transaction.status_pembayaran == "lunas") {
+            paymentStatusElement.innerText = "Lunas";
+            paymentStatusElement.classList.add("done");
+        }
+        else {
+            paymentStatusElement.innerText = "Belum Bayar";
+            paymentStatusElement.classList.add("active");
+        }
+
         const statusesElement = document.createElement("div");
         statusesElement.classList.add("statuses");
         statusesElement.append(statusElement);
+        statusesElement.append(paymentStatusElement);
         
         const groupElement = document.createElement("div");
         groupElement.classList.add("group");
@@ -860,7 +951,7 @@
             activity.sections[1 + activityOffset].name = transaction.nama_mobil;
             activity.navigateTo(1 + activityOffset, activity == Activity_Secondary);
 
-            if (transaction.tanggal_aktual_selesai)
+            if (transaction.tanggal_aktual_selesai && transaction.status_pembayaran == "lunas")
                 Button_MenuTransaction.classList.add("hidden");
             else
                 Button_MenuTransaction.classList.remove("hidden");
@@ -888,6 +979,10 @@
             
             const totalBayar = Number(transaction.total_biaya_sewa) + Number(transaction.total_biaya_denda);
             Text_RentCarTotalDue.innerText = Formatter.Amount(totalBayar);
+
+            Text_PaymentMethod.innerText = paymentMethodLabels[transaction.metode_pembayaran] || "Tunai";
+            Text_PaymentStatus.innerText = transaction.status_pembayaran == "lunas" ? "Lunas" : "Belum Bayar";
+            Text_PaymentDate.innerText = Formatter.ShortDateTime(transaction.tanggal_pembayaran);
 
             await fetchConditions(transaction.id_transaksi);
         }

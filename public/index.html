@@ -294,6 +294,16 @@
                         </div>
                     </div>
                 </div>
+                <div class="list" ad-header="Pembayaran">
+                    <div class="stack">
+                        <span>Metode</span>
+                        <select id="Select_RentPaymentMethod" class="plain">
+                            <option value="tunai">Tunai</option>
+                            <option value="transfer">Transfer Bank</option>
+                            <option value="qris">QRIS</option>
+                        </select>
+                    </div>
+                </div>
             </div>
         </section>
     </div>
@@ -394,6 +404,7 @@
             form.append("plat_nomor", car.plat_nomor);
             form.append("tanggal_mulai", Input_RentCarStartDate.value);
             form.append("tanggal_rencana_selesai", Input_RentCarEndDate.value);
+            form.append("metode_pembayaran", Select_RentPaymentMethod.value);
 
             for (let i = 0; i < rentConditions.length; i++) {
                 form.append("kondisi_files", rentConditions[i].file);
@@ -606,6 +617,7 @@
 
                 Input_RentCarEndDate.value =
                 Input_RentCarEndDate.min = nextDate;
+                Select_RentPaymentMethod.value = "tunai";
                 
                 rentConditions = [];
                 
@@ -792,3 +804,113 @@
         const sortSubmenu = [
             { Title: "Nama Mobil", value: "nama_mobil", Checked: currentSortBy == "nama_mobil", Icon: currentSortBy == "nama_mobil" ? (currentSortOrder == "asc" ? "ebd7" : "eb26") : null, Action: () => setSort("nama_mobil") },
             { Title: "Harga Sewa", value: "biaya_sewa_harian", Checked: currentSortBy == "biaya_sewa_harian", Icon: currentSortBy == "biaya_sewa_harian" ? (currentSortOrder == "asc" ? "ebd7" : "eb26") : null, Action: () => setSort("biaya_sewa_harian") },
+            { Title: "Kapasitas Penumpang", value: "kapasitas_penumpang", Checked: currentSortBy == "kapasitas_penumpang", Icon: currentSortBy == "kapasitas_penumpang" ? (currentSortOrder == "asc" ? "ebd7" : "eb26") : null, Action: () => setSort("kapasitas_penumpang") }
+        ];
+        context.commands[3].Submenu = sortSubmenu; 
+    }
+
+    function setFilter(kind, value) {
+        if (kind == "type") currentFilterType = value;
+        if (kind == "branch") currentFilterBranch = value;
+        
+        buildFilterMenu();
+        searchCars(Input_Search.value);
+    }
+
+    function setSort(value) {
+        if (currentSortBy == value) {
+            currentSortOrder = currentSortOrder == "asc" ? "desc" : "asc";
+        } else {
+            currentSortBy = value;
+            currentSortOrder = "asc";
+        }
+        
+        buildFilterMenu();
+        searchCars(Input_Search.value);
+    }
+
+    Button_Filter.onclick = function(event) {
+        Components.ContextMenu.Open("menu_filter_beranda", this, event);
+    }
+
+    let rentConditions = [];
+    List_AddCondition.onaction = function() {
+        const file = document.createElement("input");
+        file.type = "file";
+        file.accept = ".png, .jpg, .jpeg, .webp";
+        file.oninput = function() {
+            const files = Array.from(this.files);
+
+            if (files.length == 0)
+                return;
+
+            if (files[0].size > 3000000)
+                return Components.Notification.Send({ 
+                    Id: "thumbnail_failed", 
+                    Title: "Gagal Menambah Foto", 
+                    Message: "Ukuran foto tidak boleh lebih besar dari 3 MB.", 
+                    Icon: "\ufe64", 
+                    Buttons: [{ Text: "Tutup" }] 
+                });
+            
+            PopOver_NewCondition.tempFile = files[0];
+            Image_NewCondition.src = URL.createObjectURL(files[0]);
+            Textarea_ConditionDescription.value = "";
+            Button_SubmitNewCondition.disabled = true;
+            PopOver_NewCondition.onopened = o => Textarea_ConditionDescription.focus();
+            PopOver_NewCondition.open(List_AddCondition);
+        }
+        file.click();
+    }
+    Button_CancelNewCondition.onclick = function() {
+        PopOver_NewCondition.close();
+    }
+
+    Button_SubmitNewCondition.onclick = function() {
+        const file = PopOver_NewCondition.tempFile;
+        const description = Textarea_ConditionDescription.value;
+
+        rentConditions.push({
+            file: file,
+            description: description
+        });
+
+        if (rentConditions.length == 1)
+            List_AddCondition.clearItems();
+
+        const itemElement = document.createElement("div");
+        itemElement.classList.add("stack");
+        
+        const imageElement = document.createElement("img");
+        imageElement.src = URL.createObjectURL(file);
+        
+        const descriptionElement = document.createElement("span");
+        descriptionElement.innerText = description;
+
+        const actionElement = document.createElement("button");
+        actionElement.classList.add("plain");
+        actionElement.classList.add("icon");
+        actionElement.innerText = "\uf6c1";
+        actionElement.onclick = function() {
+            itemElement.remove();
+            rentConditions = rentConditions.filter(o => o.file != file);
+            if (rentConditions == 0) {
+                const emptyCondition = document.createElement("div");
+                emptyCondition.classList.add("stack");
+                emptyCondition.classList.add("empty");
+                emptyCondition.innerText = "Belum ada kondisi";
+                List_AddCondition.clearItems();
+                List_AddCondition.append(emptyCondition);
+                Button_NextRentCar.disabled = true;
+            }
+        }
+        
+        itemElement.append(imageElement);
+        itemElement.append(descriptionElement);
+        itemElement.append(actionElement);
+
+        List_AddCondition.append(itemElement);
+        Button_NextRentCar.disabled = false;
+        PopOver_NewCondition.close();
+    }
+</script>
