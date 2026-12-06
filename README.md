@@ -66,7 +66,7 @@ Pada hari ini, pengembangan difokuskan pada implementasi proses pengajuan peminj
 
 **Catatan:** Pemilihan metode pembayaran pada layar konfirmasi peminjaman belum diaktifkan pada tahap ini dan akan diimplementasikan pada Sprint 6.
 ---
-# Daily Scrum – Rabu, 2 Desember 2026
+# Rabu, 2 Desember 2026
 
 **Project:** DW Car Rental  
 **Sprint:** Sprint 5 – Peminjaman Mobil Part 2: Pengembalian & Denda  
@@ -104,7 +104,7 @@ Fokus pekerjaan hari ini adalah memastikan proses pengembalian mobil berjalan de
 
 Sprint 5 diselesaikan dengan proses review dan merge ke branch `main` sebagai Delivery 4.
 ---
-# Daily Scrum – Kamis, 3 Desember 2026
+# Kamis, 3 Desember 2026
 
 **Project:** DW Car Rental  
 **Sprint:** Sprint 6 – Pembayaran  
